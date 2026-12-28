@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use cosmic_config::{CosmicConfigEntry, cosmic_config_derive::CosmicConfigEntry};
+use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use hex_color::HexColor;
 use serde::{Deserialize, Serialize};
 
@@ -336,6 +337,21 @@ impl Config {
             },
         };
         (theme_name, color_scheme_kind)
+    }
+
+    /// A message each time the settings change on disk, for as long as the
+    /// returned watcher is kept.
+    pub fn watch() -> Option<(impl Sized, UnboundedReceiver<()>)> {
+        let (sender, changes) = unbounded();
+        cosmic_config::Config::new(APP_ID, CONFIG_VERSION)
+            .and_then(|handler| {
+                handler.watch(move |_, _| {
+                    sender.unbounded_send(()).ok();
+                })
+            })
+            .map_err(|error| log::warn!("not following settings changes: {error}"))
+            .ok()
+            .map(|watcher| (watcher, changes))
     }
 
     /// Reads the settings the libcosmic app writes.

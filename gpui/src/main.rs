@@ -74,7 +74,7 @@ fn arguments(line: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
 }
 
 /// Draws in the chosen theme, or in the desktop's.
-fn follow_theme(theme: AppTheme, cx: &mut App) {
+pub(crate) fn follow_theme(theme: AppTheme, cx: &mut App) {
     let mode = match theme {
         AppTheme::System => Mode::System,
         AppTheme::Dark => Mode::Dark,

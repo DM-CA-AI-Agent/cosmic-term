@@ -19,7 +19,8 @@ use futures::{StreamExt, channel::mpsc};
 use gpui::{
     Action, AnyElement, App, ClipboardItem, ClipboardKind, Context, Entity, FocusHandle, Focusable,
     KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ScrollEvent, SharedString, Subscription, Window, actions, div, prelude::*, px,
+    ScrollEvent, SharedString, Subscription, Window, WindowBackgroundAppearance, actions, div,
+    prelude::*, px,
 };
 
 use crate::{
@@ -126,7 +127,38 @@ fn pick_font(wanted: &str, window: &Window) -> SharedString {
     .into()
 }
 
+/// The built-in color schemes and the ones the user imported.
+fn themes(config: &Config) -> HashMap<(String, ColorSchemeKind), Colors> {
+    let mut themes = terminal_themes();
+    for kind in [ColorSchemeKind::Dark, ColorSchemeKind::Light] {
+        for (name, id) in config.color_scheme_names(kind) {
+            if let Some(scheme) = config.color_schemes(kind).get(&id) {
+                themes.insert((name, kind), Colors::from(scheme));
+            }
+        }
+    }
+    themes
+}
+
 impl Terminals {
+    /// Takes on settings that changed while the window was open.
+    fn apply_config(&mut self, config: Config, window: &mut Window, cx: &mut Context<Self>) {
+        if config == self.config {
+            return;
+        }
+        self.themes = themes(&config);
+        self.keys = KeyMap::new(&config.shortcuts_custom);
+        self.font_family = pick_font(&config.font_name, window);
+        window.set_background_appearance(if config.opacity < 100 {
+            WindowBackgroundAppearance::Transparent
+        } else {
+            WindowBackgroundAppearance::Opaque
+        });
+        crate::follow_theme(config.app_theme, cx);
+        self.config = config;
+        cx.notify();
+    }
+
     pub fn new(
         config: Config,
         startup: tty::Options,
@@ -155,18 +187,25 @@ impl Terminals {
         })
         .detach();
 
-        let mut themes = terminal_themes();
-        for kind in [ColorSchemeKind::Dark, ColorSchemeKind::Light] {
-            for (name, id) in config.color_scheme_names(kind) {
-                if let Some(scheme) = config.color_schemes(kind).get(&id) {
-                    themes.insert((name, kind), Colors::from(scheme));
+        if let Some((watcher, mut changes)) = Config::watch() {
+            cx.spawn_in(window, async move |this, cx| {
+                // The settings are watched for as long as the watcher lives.
+                let _watcher = watcher;
+                while changes.next().await.is_some() {
+                    let reloaded = this.update_in(cx, |this, window, cx| {
+                        this.apply_config(Config::load(), window, cx);
+                    });
+                    if reloaded.is_err() {
+                        break;
+                    }
                 }
-            }
+            })
+            .detach();
         }
 
         let mut this = Self {
             keys: KeyMap::new(&config.shortcuts_custom),
-            themes,
+            themes: themes(&config),
             tabs: HashMap::new(),
             panes: HashMap::from([(
                 0,

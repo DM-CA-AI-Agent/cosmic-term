@@ -6,6 +6,7 @@ mod config;
 mod input;
 mod keys;
 mod panes;
+mod profiles;
 mod settings;
 mod terminal;
 #[path = "../../src/terminal_theme.rs"]

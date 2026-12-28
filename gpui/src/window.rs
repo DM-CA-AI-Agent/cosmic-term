@@ -28,6 +28,7 @@ use crate::{
     input::{self, Button, MouseEncoding, MouseKind},
     keys::{KeyBindAction, KeyMap},
     panes::{Toward, Tree},
+    profiles::ProfileEditor,
     terminal::{Palette, Terminal, dropped_text},
     terminal_theme::terminal_themes,
     text::{label, text},
@@ -63,7 +64,7 @@ pub struct Tab {
     title: SharedString,
     /// Set by the profile; the program cannot rename such a tab.
     title_override: Option<SharedString>,
-    profile: Option<ProfileId>,
+    pub(crate) profile: Option<ProfileId>,
 }
 
 /// The tabs sharing one pane.
@@ -118,6 +119,7 @@ pub struct Terminals {
     pub(crate) show_settings: bool,
     /// Found the first time the settings are opened.
     pub(crate) fixed_width: Vec<String>,
+    pub(crate) profile_editor: Option<ProfileEditor>,
 }
 
 /// The set font, or else the first fixed-width family that is installed.
@@ -247,6 +249,7 @@ impl Terminals {
             find: None,
             show_settings: false,
             fixed_width: Vec::new(),
+            profile_editor: None,
             menu,
             context,
             error: None,

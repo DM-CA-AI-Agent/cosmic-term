@@ -19,7 +19,12 @@ type Outcome = Result<(), cosmic_config::Error>;
 
 /// Writes one setting. Only its own key is written, so that a key that could not be
 /// read is not replaced with a default.
-fn write<T: serde::Serialize>(handler: &Handler, key: &str, field: &mut T, value: T) -> Outcome {
+pub(crate) fn write<T: serde::Serialize>(
+    handler: &Handler,
+    key: &str,
+    field: &mut T,
+    value: T,
+) -> Outcome {
     handler.set(key, &value)?;
     *field = value;
     Ok(())
@@ -43,7 +48,7 @@ pub(crate) fn fixed_width_fonts(window: &Window) -> Vec<String> {
 }
 
 /// One setting, named on the left.
-fn row(id: &str, control: impl IntoElement) -> gpui::Div {
+pub(crate) fn row(id: &str, control: impl IntoElement) -> gpui::Div {
     div()
         .flex()
         .items_center()
@@ -55,7 +60,19 @@ fn row(id: &str, control: impl IntoElement) -> gpui::Div {
 }
 
 impl Terminals {
+    /// A change made by clicking: typing then goes on in the terminal, not in the
+    /// control just used.
     fn change(
+        &mut self,
+        change: impl FnOnce(&mut Config, &Handler) -> Outcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.save(change, window, cx);
+        window.focus(&self.focus, cx);
+    }
+
+    pub(crate) fn save(
         &mut self,
         change: impl FnOnce(&mut Config, &Handler) -> Outcome,
         window: &mut Window,
@@ -68,8 +85,6 @@ impl Terminals {
             log::error!("cannot save the setting: {error}");
         }
         self.apply_config(config, window, cx);
-        // Typing goes on in the terminal, not in the control just used.
-        window.focus(&self.focus, cx);
     }
 
     /// A dropdown over `values` that saves the chosen one.
@@ -108,6 +123,18 @@ impl Terminals {
         }))
     }
 
+    /// The color schemes of one lightness, by name.
+    pub(crate) fn scheme_names(&self, kind: ColorSchemeKind) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .themes
+            .keys()
+            .filter(|(_, of)| *of == kind)
+            .map(|(name, _)| name.clone())
+            .collect();
+        names.sort_by_key(|name| name.to_lowercase());
+        names
+    }
+
     fn settings_rows(&self, cx: &mut Context<Self>) -> gpui::Div {
         let config = self.config.clone();
         let theme = self.choice(
@@ -125,19 +152,9 @@ impl Terminals {
             |config, handler, value| write(handler, "app_theme", &mut config.app_theme, value),
             cx,
         );
-        let schemes = |kind| {
-            let mut names: Vec<String> = self
-                .themes
-                .keys()
-                .filter(|(_, of)| *of == kind)
-                .map(|(name, _)| name.clone())
-                .collect();
-            names.sort_by_key(|name| name.to_lowercase());
-            names
-        };
         let dark = self.choice(
             "syntax-dark",
-            schemes(ColorSchemeKind::Dark),
+            self.scheme_names(ColorSchemeKind::Dark),
             String::clone,
             &config.syntax_theme_dark,
             |config, handler, value| {
@@ -152,7 +169,7 @@ impl Terminals {
         );
         let light = self.choice(
             "syntax-light",
-            schemes(ColorSchemeKind::Light),
+            self.scheme_names(ColorSchemeKind::Light),
             String::clone,
             &config.syntax_theme_light,
             |config, handler, value| {
@@ -311,6 +328,7 @@ impl Terminals {
             .child(heading(text("advanced")))
             .child(row("show-headerbar", header))
             .child(row("tab-new-inherit-working-directory", inherit))
+            .child(self.profile_rows(cx))
     }
 
     pub(crate) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {

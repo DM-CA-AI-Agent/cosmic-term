@@ -426,6 +426,7 @@ fn defaults() -> BTreeMap<Binding, KeyBindAction> {
         (CTRL_SHIFT, "ArrowRight", A::PaneFocusRight),
         (CTRL_SHIFT, "L", A::PaneFocusRight),
         (CTRL_ALT, "L", A::ClearScrollback),
+        (CTRL_ALT, "P", A::PasswordManager),
     ]
     .into_iter()
     .map(|(modifiers, key, action)| {

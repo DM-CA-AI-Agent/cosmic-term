@@ -6,6 +6,7 @@ mod config;
 mod input;
 mod keys;
 mod panes;
+mod passwords;
 mod profiles;
 mod schemes;
 mod settings;

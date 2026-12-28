@@ -66,9 +66,13 @@ mod tests {
         let ids = ["text(\"", "label(\""]
             .iter()
             .flat_map(|call| {
-                [include_str!("window.rs"), include_str!("shortcuts.rs")]
-                    .into_iter()
-                    .flat_map(move |file| file.split(call).skip(1))
+                [
+                    include_str!("window.rs"),
+                    include_str!("shortcuts.rs"),
+                    include_str!("passwords.rs"),
+                ]
+                .into_iter()
+                .flat_map(move |file| file.split(call).skip(1))
             })
             .filter_map(|rest| rest.split('"').next());
         let mut checked = 0;

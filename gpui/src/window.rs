@@ -28,6 +28,7 @@ use crate::{
     input::{self, Button, MouseEncoding, MouseKind},
     keys::{KeyBindAction, KeyMap},
     panes::{Toward, Tree},
+    passwords::Passwords,
     profiles::ProfileEditor,
     schemes::Renaming,
     settings::Panel,
@@ -129,6 +130,7 @@ pub struct Terminals {
     pub(crate) scheme_errors: Vec<String>,
     pub(crate) renaming: Option<Renaming>,
     pub(crate) shortcuts: ShortcutsPage,
+    pub(crate) passwords: Passwords,
 }
 
 /// The set font, or else the first fixed-width family that is installed.
@@ -260,6 +262,7 @@ impl Terminals {
             fixed_width: Vec::new(),
             profile_editor: None,
             shortcuts: ShortcutsPage::default(),
+            passwords: Passwords::default(),
             scheme_errors: Vec::new(),
             renaming: None,
             menu,
@@ -566,10 +569,9 @@ impl Terminals {
             A::ZoomIn => self.zoom = self.zoom.saturating_add(1).min(40),
             A::ZoomOut => self.zoom = self.zoom.saturating_sub(1).max(-12),
             A::ZoomReset => self.zoom = 0,
-            // These need the settings page and the password manager, which are
-            // not part of this front end yet.
             A::Settings => self.toggle_panel(Panel::Settings, window, cx),
-            A::PasswordManager | A::Disable => {}
+            A::PasswordManager => self.toggle_panel(Panel::Passwords, window, cx),
+            A::Disable => {}
         }
         cx.notify();
     }
@@ -1062,6 +1064,7 @@ impl Terminals {
                 .checked(self.maximized),
             MenuEntry::Divider,
             MenuEntry::new(label("menu-settings"), Run(A::Settings)),
+            MenuEntry::new(label("menu-password-manager"), Run(A::PasswordManager)),
             MenuEntry::new(label("menu-keyboard-shortcuts"), ShowShortcuts),
             MenuEntry::new(label("menu-about"), ShowAbout),
         ];

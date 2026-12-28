@@ -220,8 +220,6 @@ impl Terminals {
             let actions: Vec<_> = actions
                 .iter()
                 .copied()
-                // There is no password manager to open here yet.
-                .filter(|action| *action != KeyBindAction::PasswordManager)
                 .filter(|action| action_name(*action).to_lowercase().contains(&wanted))
                 .collect();
             if actions.is_empty() {

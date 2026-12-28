@@ -22,6 +22,7 @@ const REPOSITORY: &str = "https://github.com/pop-os/cosmic-term";
 pub(crate) enum Panel {
     Settings,
     Shortcuts,
+    Passwords,
     About,
 }
 const ZOOM_STEPS: [u16; 6] = [25, 50, 75, 100, 150, 200];
@@ -356,6 +357,7 @@ impl Terminals {
         }
         // Keys are not left being waited for once the page is put away.
         self.prepare_shortcuts(window, cx);
+        self.reset_passwords(self.panel == Some(Panel::Passwords), cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -373,6 +375,12 @@ impl Terminals {
             Panel::Shortcuts => (
                 text("keyboard-shortcuts"),
                 scroll("shortcuts", self.shortcut_rows(cx))
+                    .flex_1()
+                    .into_any_element(),
+            ),
+            Panel::Passwords => (
+                text("passwords-title"),
+                scroll("passwords", self.password_rows(cx))
                     .flex_1()
                     .into_any_element(),
             ),

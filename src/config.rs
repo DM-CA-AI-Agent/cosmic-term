@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use cosmic::{
-    cosmic_config::{self, CosmicConfigEntry, cosmic_config_derive::CosmicConfigEntry},
-    theme,
-};
-use cosmic_text::{Metrics, Stretch, Weight};
+use cosmic_config::{CosmicConfigEntry, cosmic_config_derive::CosmicConfigEntry};
+use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use hex_color::HexColor;
 use serde::{Deserialize, Serialize};
 
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
 
-use crate::{fl, localize::LANGUAGE_SORTER, shortcuts::Shortcuts};
+use crate::{keys::Shortcuts, text::text};
 
+pub const APP_ID: &str = "com.system76.CosmicTerm";
 pub const CONFIG_VERSION: u64 = 1;
 pub const COSMIC_THEME_DARK: &str = "COSMIC Dark";
 pub const COSMIC_THEME_LIGHT: &str = "COSMIC Light";
@@ -22,24 +19,6 @@ pub enum AppTheme {
     Dark,
     Light,
     System,
-}
-
-impl AppTheme {
-    pub fn theme(&self) -> theme::Theme {
-        match self {
-            Self::Dark => {
-                let mut t = theme::system_dark();
-                t.theme_type.prefer_dark(Some(true));
-                t
-            }
-            Self::Light => {
-                let mut t = theme::system_light();
-                t.theme_type.prefer_dark(Some(false));
-                t
-            }
-            Self::System => theme::system_preference(),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -205,7 +184,7 @@ pub struct Profile {
 impl Default for Profile {
     fn default() -> Self {
         Self {
-            name: fl!("new-profile"),
+            name: text("new-profile").to_string(),
             command: String::new(),
             syntax_theme_dark: COSMIC_THEME_DARK.to_string(),
             syntax_theme_light: COSMIC_THEME_LIGHT.to_string(),
@@ -247,17 +226,17 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             app_theme: AppTheme::System,
-            bold_font_weight: Weight::BOLD.0,
+            bold_font_weight: 700,
             color_schemes_dark: BTreeMap::new(),
             color_schemes_light: BTreeMap::new(),
-            dim_font_weight: Weight::NORMAL.0,
+            dim_font_weight: 400,
             focus_follow_mouse: false,
             tab_new_inherit_working_directory: false,
             font_name: "Noto Sans Mono".to_string(),
             font_size: 14,
             font_size_zoom_step_mul_100: 100,
-            font_stretch: Stretch::Normal.to_number(),
-            font_weight: Weight::NORMAL.0,
+            font_stretch: 5,
+            font_weight: 400,
             opacity: 100,
             profiles: BTreeMap::new(),
             show_headerbar: true,
@@ -282,30 +261,6 @@ impl Config {
         }
     }
 
-    pub fn color_schemes_mut(
-        &mut self,
-        color_scheme_kind: ColorSchemeKind,
-    ) -> &mut BTreeMap<ColorSchemeId, ColorScheme> {
-        match color_scheme_kind {
-            ColorSchemeKind::Dark => &mut self.color_schemes_dark,
-            ColorSchemeKind::Light => &mut self.color_schemes_light,
-        }
-    }
-
-    pub fn color_scheme_kind(&self, system_theme: &theme::Theme) -> ColorSchemeKind {
-        match self.app_theme {
-            AppTheme::Dark => ColorSchemeKind::Dark,
-            AppTheme::Light => ColorSchemeKind::Light,
-            AppTheme::System => {
-                if system_theme.theme_type.is_dark() {
-                    ColorSchemeKind::Dark
-                } else {
-                    ColorSchemeKind::Light
-                }
-            }
-        }
-    }
-
     // Get a sorted and adjusted for duplicates list of color scheme names and ids
     pub fn color_scheme_names(
         &self,
@@ -325,7 +280,7 @@ impl Config {
 
             color_scheme_names.push((name, *color_scheme_id));
         }
-        color_scheme_names.sort_by(|a, b| LANGUAGE_SORTER.compare(&a.0, &b.0));
+        color_scheme_names.sort_by_key(|(name, _)| name.to_lowercase());
         color_scheme_names
     }
 
@@ -336,11 +291,10 @@ impl Config {
         (font_size + adj * adj_step).max(1.0)
     }
 
-    // Calculate metrics from font size
-    pub fn metrics(&self, zoom_adj: i8) -> Metrics {
-        let font_size = self.font_size_adjusted(zoom_adj);
-        let line_height = (font_size * 1.4).ceil();
-        Metrics::new(font_size, line_height)
+    /// The font size in pixels and the height of a row, `zoom` steps from the set size.
+    pub fn metrics(&self, zoom: i8) -> (f32, f32) {
+        let font_size = self.font_size_adjusted(zoom);
+        (font_size, (font_size * 1.4).ceil())
     }
 
     pub fn opacity_ratio(&self) -> f32 {
@@ -361,7 +315,7 @@ impl Config {
 
             profile_names.push((name, *profile_id));
         }
-        profile_names.sort_by(|a, b| LANGUAGE_SORTER.compare(&a.0, &b.0));
+        profile_names.sort_by_key(|(name, _)| name.to_lowercase());
         profile_names
     }
 
@@ -385,22 +339,34 @@ impl Config {
         (theme_name, color_scheme_kind)
     }
 
-    pub fn typed_font_stretch(&self) -> Stretch {
-        macro_rules! populate_num_typed_map {
-            ($($stretch:ident,)+) => {
-                let mut map = BTreeMap::new();
-                $(map.insert(Stretch::$stretch.to_number(), Stretch::$stretch);)+
-                map
-            };
-        }
+    /// A message each time the settings change on disk, for as long as the
+    /// returned watcher is kept.
+    pub fn watch() -> Option<(impl Sized, UnboundedReceiver<()>)> {
+        let (sender, changes) = unbounded();
+        cosmic_config::Config::new(APP_ID, CONFIG_VERSION)
+            .and_then(|handler| {
+                handler.watch(move |_, _| {
+                    sender.unbounded_send(()).ok();
+                })
+            })
+            .map_err(|error| log::warn!("not following settings changes: {error}"))
+            .ok()
+            .map(|watcher| (watcher, changes))
+    }
 
-        static NUM_TO_TYPED_MAP: OnceLock<BTreeMap<u16, Stretch>> = OnceLock::new();
-
-        NUM_TO_TYPED_MAP.get_or_init(|| {
-            populate_num_typed_map! {
-                UltraCondensed, ExtraCondensed, Condensed, SemiCondensed,
-                Normal, SemiExpanded, Expanded, ExtraExpanded, UltraExpanded,
+    /// Reads the settings, as earlier releases also wrote them.
+    pub fn load() -> Self {
+        let handler = match cosmic_config::Config::new(APP_ID, CONFIG_VERSION) {
+            Ok(handler) => handler,
+            Err(error) => {
+                log::error!("cannot open the settings: {error}");
+                return Self::default();
             }
-        })[&self.font_stretch]
+        };
+        Self::get_entry(&handler).unwrap_or_else(|(errors, config)| {
+            // Keys that were never written come back as their defaults.
+            log::info!("some settings could not be read: {errors:?}");
+            config
+        })
     }
 }

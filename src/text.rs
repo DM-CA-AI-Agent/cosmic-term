@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The terminal's translations, shared with the libcosmic app.
+//! The terminal's translations.
 
 use std::sync::LazyLock;
 
@@ -9,7 +9,7 @@ use i18n_embed::{DefaultLocalizer, LanguageLoader, Localizer, fluent::FluentLang
 use rust_embed::RustEmbed;
 
 #[derive(RustEmbed)]
-#[folder = "../i18n/"]
+#[folder = "i18n/"]
 struct Localizations;
 
 static LOADER: LazyLock<FluentLanguageLoader> = LazyLock::new(|| {

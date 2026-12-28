@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The window's shortcuts: the libcosmic app's defaults, and the user's changes
+//! The window's shortcuts: the built-in ones, and the user's changes
 //! to them from the settings, matched against GPUI's names for keys.
 
 use std::collections::BTreeMap;

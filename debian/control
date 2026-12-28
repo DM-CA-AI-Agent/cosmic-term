@@ -8,7 +8,10 @@ Build-Depends:
     just (>= 1.13.0),
     pkg-config,
     rust-all,
+    libfontconfig-dev,
+    libwayland-dev,
     libxkbcommon-dev,
+    libxkbcommon-x11-dev,
 Standards-Version: 4.6.2
 Homepage: https://github.com/pop-os/cosmic-term
 

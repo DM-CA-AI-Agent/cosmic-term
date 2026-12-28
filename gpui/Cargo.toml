@@ -1,0 +1,29 @@
+# Its own workspace: it builds with another toolchain than the libcosmic app.
+[workspace]
+
+[package]
+name = "cosmic-term-gpui"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+description = "COSMIC Terminal on GPUI. Becomes cosmic-term once it can do what the libcosmic app does."
+
+[dependencies]
+alacritty_terminal = "0.26.0"
+clap_lex = "1.1"
+cosmic-config = { git = "https://github.com/pop-os/libcosmic.git", package = "cosmic-config", features = ["macro"] }
+# cosmic-gpui lives in cosmic-epoch-gpui, so this builds from inside that checkout.
+cosmic-gpui = { path = "../../cosmic-gpui" }
+gpui = { git = "https://github.com/DM-CA-AI-Agent/gpui", rev = "9ad5df74c1f58dd61690dad599a6ca1905c51f5d" }
+gpui_platform = { git = "https://github.com/DM-CA-AI-Agent/gpui", rev = "9ad5df74c1f58dd61690dad599a6ca1905c51f5d", features = ["font-kit", "wayland", "x11"] }
+env_logger = "0.11"
+fork = "0.12"
+futures = "0.3"
+hex_color = { version = "3", features = ["serde"] }
+i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
+log = "0.4"
+ron = "0.12"
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+shlex = "2"

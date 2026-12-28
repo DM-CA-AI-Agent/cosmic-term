@@ -17,17 +17,17 @@ use cosmic_gpui::{
 };
 use futures::{StreamExt, channel::mpsc};
 use gpui::{
-    Action, AnyElement, App, ClipboardItem, ClipboardKind, Context, Entity, ExternalPaths,
-    FocusHandle, Focusable, KeyBinding, KeyDownEvent, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString, Subscription,
-    Window, WindowBackgroundAppearance, actions, div, prelude::*, px,
+    Action, AnyElement, App, ClipboardItem, ClipboardKind, Context, DragMoveEvent, Empty, Entity,
+    ExternalPaths, FocusHandle, Focusable, KeyBinding, KeyDownEvent, ModifiersChangedEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString,
+    Subscription, Window, WindowBackgroundAppearance, actions, div, prelude::*, px, relative,
 };
 
 use crate::{
     config::{COSMIC_THEME_DARK, COSMIC_THEME_LIGHT, ColorSchemeKind, Config, ProfileId},
     input::{self, Button, MouseEncoding, MouseKind},
     keys::{KeyBindAction, KeyMap},
-    panes::{Toward, Tree},
+    panes::{Toward, Tree, move_item},
     passwords::Passwords,
     profiles::ProfileEditor,
     schemes::Renaming,
@@ -92,6 +92,32 @@ struct Find {
     input: Entity<TextInput>,
     failed: bool,
     _submitted: Subscription,
+}
+
+/// The space between two panes, which is also what resizes them.
+const DIVIDER: f32 = 4.0;
+
+/// The divider being dragged, by the way to its split.
+struct DraggedDivider(Vec<bool>);
+
+/// A tab being dragged along its pane's tab bar, and what it looks like on the way.
+#[derive(Clone)]
+struct DraggedTab {
+    pane: u64,
+    id: u64,
+    title: SharedString,
+}
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = CosmicTheme::get(cx);
+        div()
+            .px(px(10.0))
+            .py(px(2.0))
+            .rounded(px(8.0))
+            .bg(rgba(theme.background(false).component.hover))
+            .child(self.title.clone())
+    }
 }
 
 pub struct Terminals {
@@ -454,6 +480,22 @@ impl Terminals {
     }
 
     /// Moves to, or with `carry` moves, the tab `step` places along.
+    fn reorder_tab(&mut self, dragged: &DraggedTab, onto: u64, at: u64, cx: &mut Context<Self>) {
+        let Some(pane) = self.panes.get_mut(&onto) else {
+            return;
+        };
+        let place = |id| pane.tabs.iter().position(|tab| *tab == id);
+        let (Some(from), Some(to)) = (place(dragged.id), place(at)) else {
+            return;
+        };
+        let shown = pane.tabs.get(pane.active).copied();
+        move_item(&mut pane.tabs, from, to);
+        if let Some(active) = pane.tabs.iter().position(|tab| Some(*tab) == shown) {
+            pane.active = active;
+        }
+        cx.notify();
+    }
+
     fn step_tab(&mut self, step: isize, carry: bool, cx: &mut Context<Self>) {
         let Some(pane) = self.panes.get_mut(&self.focused) else {
             return;
@@ -1115,6 +1157,25 @@ impl Terminals {
                         this.select_tab(index, cx);
                         window.focus(&this.focus, cx);
                     }))
+                    .on_drag(
+                        DraggedTab {
+                            pane,
+                            id,
+                            title: title.clone(),
+                        },
+                        |tab, _, _, cx| cx.new(|_| tab.clone()),
+                    )
+                    .drag_over::<DraggedTab>(move |style, dragged, _, _| {
+                        // A tab stays in its own pane.
+                        if dragged.pane == pane {
+                            style.bg(lit)
+                        } else {
+                            style
+                        }
+                    })
+                    .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                        this.reorder_tab(dragged, pane, id, cx);
+                    }))
                     .child(div().truncate().child(title))
                     .child(div().id(("close-tab", id)).child("×").on_click(cx.listener(
                         move |this, _, window, cx| {
@@ -1178,23 +1239,75 @@ impl Terminals {
             .into_any_element()
     }
 
-    fn layout_of(&self, tree: &Tree, cx: &mut Context<Self>) -> AnyElement {
+    fn layout_of(&self, tree: &Tree, path: &[bool], cx: &mut Context<Self>) -> AnyElement {
         match tree {
             Tree::Pane(pane) => self.pane(*pane, cx),
             Tree::Split {
                 side_by_side,
+                ratio,
                 first,
                 second,
-            } => div()
-                .flex()
-                .when(!side_by_side, |split| split.flex_col())
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .gap(px(2.0))
-                .child(self.layout_of(first, cx))
-                .child(self.layout_of(second, cx))
-                .into_any_element(),
+            } => {
+                let side_by_side = *side_by_side;
+                // Splits are told apart by the way to them from the top.
+                let number = path
+                    .iter()
+                    .fold(1u64, |n, &second| n * 2 + u64::from(second));
+                let half = |tree: &Tree, share: f32, second: bool, cx: &mut Context<Self>| {
+                    let mut down = path.to_vec();
+                    down.push(second);
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_basis(relative(share))
+                        .flex_shrink(1.0)
+                        .min_w_0()
+                        .min_h_0()
+                        .child(self.layout_of(tree, &down, cx))
+                };
+                let divider = div()
+                    .id(("divider", number))
+                    .flex_none()
+                    .map(|divider| {
+                        if side_by_side {
+                            divider.w(px(DIVIDER)).cursor_col_resize()
+                        } else {
+                            divider.h(px(DIVIDER)).cursor_row_resize()
+                        }
+                    })
+                    .on_drag(DraggedDivider(path.to_vec()), |_, _, _, cx| {
+                        cx.new(|_| Empty)
+                    });
+                let first = half(first, *ratio, false, cx);
+                let second = half(second, 1.0 - *ratio, true, cx);
+                let dragged = path.to_vec();
+                div()
+                    .flex()
+                    .when(!side_by_side, |split| split.flex_col())
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .on_drag_move(cx.listener(
+                        move |this, event: &DragMoveEvent<DraggedDivider>, _, cx| {
+                            if event.drag(cx).0 != dragged {
+                                return;
+                            }
+                            let at = event.event.position - event.bounds.origin;
+                            let size = event.bounds.size;
+                            let share = if side_by_side {
+                                at.x / size.width
+                            } else {
+                                at.y / size.height
+                            };
+                            this.tree.resize(&dragged, share);
+                            cx.notify();
+                        },
+                    ))
+                    .child(first)
+                    .child(divider)
+                    .child(second)
+                    .into_any_element()
+            }
         }
     }
 
@@ -1285,7 +1398,7 @@ impl Render for Terminals {
             .min_h_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
-            .child(self.layout_of(&tree, cx));
+            .child(self.layout_of(&tree, &[], cx));
         let error = self
             .error
             .clone()

@@ -3,12 +3,14 @@
 //! How the window is split into panes.
 
 /// A pane, or a split of an area in two halves.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Tree {
     Pane(u64),
     Split {
         /// The halves are side by side, not one above the other.
         side_by_side: bool,
+        /// The share of the room that goes to the first half.
+        ratio: f32,
         first: Box<Tree>,
         second: Box<Tree>,
     },
@@ -38,6 +40,7 @@ impl Tree {
             Self::Pane(pane) if *pane == id => {
                 *self = Self::Split {
                     side_by_side,
+                    ratio: 0.5,
                     first: Box::new(Self::Pane(id)),
                     second: Box::new(Self::Pane(new)),
                 };
@@ -66,6 +69,27 @@ impl Tree {
         }
     }
 
+    /// Moves the divider of the split reached by `path`, which says at each
+    /// split on the way whether to go into its second half. Neither half is
+    /// squeezed out of sight.
+    pub fn resize(&mut self, path: &[bool], share: f32) {
+        let Self::Split {
+            ratio,
+            first,
+            second,
+            ..
+        } = self
+        else {
+            return;
+        };
+        match path.split_first() {
+            None if share.is_finite() => *ratio = share.clamp(0.1, 0.9),
+            None => {}
+            Some((false, rest)) => first.resize(rest, share),
+            Some((true, rest)) => second.resize(rest, share),
+        }
+    }
+
     /// The panes, first to last.
     pub fn panes(&self) -> Vec<u64> {
         self.areas().into_iter().map(|(id, _)| id).collect()
@@ -77,19 +101,20 @@ impl Tree {
                 Tree::Pane(id) => out.push((*id, area)),
                 Tree::Split {
                     side_by_side,
+                    ratio,
                     first,
                     second,
                 } => {
                     let mut a = area;
                     let mut b = area;
                     if *side_by_side {
-                        a.width /= 2.0;
-                        b.width /= 2.0;
-                        b.x += b.width;
+                        a.width *= ratio;
+                        b.width -= a.width;
+                        b.x += a.width;
                     } else {
-                        a.height /= 2.0;
-                        b.height /= 2.0;
-                        b.y += b.height;
+                        a.height *= ratio;
+                        b.height -= a.height;
+                        b.y += a.height;
                     }
                     walk(first, a, out);
                     walk(second, b, out);
@@ -126,9 +151,50 @@ impl Tree {
     }
 }
 
+/// Moves the item at `from` to `to`, shifting the ones between towards the gap.
+pub fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) {
+    if from < items.len() && to < items.len() {
+        let item = items.remove(from);
+        items.insert(to, item);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dragged_tab_takes_the_place_it_is_dropped_on() {
+        let moved = |from, to| {
+            let mut tabs = vec!['a', 'b', 'c', 'd'];
+            move_item(&mut tabs, from, to);
+            String::from_iter(tabs)
+        };
+        assert_eq!(moved(0, 2), "bcad");
+        assert_eq!(moved(3, 1), "adbc");
+        assert_eq!(moved(4, 0), "abcd");
+    }
+
+    #[test]
+    fn a_divider_moves_but_never_closes_a_half() {
+        let mut tree = Tree::Pane(1);
+        tree.split(1, 2, true);
+        tree.split(2, 3, false);
+        // The right half's own divider, then the one between left and right.
+        tree.resize(&[true], 0.75);
+        tree.resize(&[], 0.0);
+        assert_eq!(tree.neighbor(1, Toward::Right), Some(2));
+        let areas = tree.areas();
+        let size = |id: u64| {
+            let (_, area) = areas.iter().find(|(pane, _)| *pane == id).unwrap();
+            (area.width, area.height)
+        };
+        assert!((size(1).0 - 0.1).abs() < 1e-6);
+        assert!((size(2).1 - 0.75).abs() < 1e-6);
+        assert!((size(3).1 - 0.25).abs() < 1e-6);
+        // Nothing to move, and nothing breaks.
+        tree.resize(&[false, true], 0.3);
+    }
 
     #[test]
     fn splitting_moving_and_removing() {

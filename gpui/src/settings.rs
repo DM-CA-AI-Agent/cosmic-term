@@ -329,6 +329,7 @@ impl Terminals {
             .child(row("show-headerbar", header))
             .child(row("tab-new-inherit-working-directory", inherit))
             .child(self.profile_rows(cx))
+            .child(self.scheme_rows(cx))
     }
 
     pub(crate) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {

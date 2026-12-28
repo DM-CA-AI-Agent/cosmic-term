@@ -120,6 +120,7 @@ pub struct Terminals {
     /// Found the first time the settings are opened.
     pub(crate) fixed_width: Vec<String>,
     pub(crate) profile_editor: Option<ProfileEditor>,
+    pub(crate) scheme_errors: Vec<String>,
 }
 
 /// The set font, or else the first fixed-width family that is installed.
@@ -250,6 +251,7 @@ impl Terminals {
             show_settings: false,
             fixed_width: Vec::new(),
             profile_editor: None,
+            scheme_errors: Vec::new(),
             menu,
             context,
             error: None,

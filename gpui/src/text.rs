@@ -38,6 +38,16 @@ pub fn text(id: &str) -> SharedString {
     }
 }
 
+/// The translation of `id` with its blanks filled in.
+pub fn fill(id: &str, values: &[(&str, String)]) -> SharedString {
+    let args: std::collections::HashMap<_, _> = values.iter().cloned().collect();
+    // Without the invisible marks that Fluent puts around what it fills in.
+    LOADER
+        .get_args(id, args)
+        .replace(['\u{2068}', '\u{2069}'], "")
+        .into()
+}
+
 /// A menu label without the dots that say a dialog follows.
 pub fn label(id: &str) -> SharedString {
     text(id)
@@ -55,7 +65,11 @@ mod tests {
         // Every literal handed to the functions above, so a new one cannot be missed.
         let ids = ["text(\"", "label(\""]
             .iter()
-            .flat_map(|call| include_str!("window.rs").split(call).skip(1))
+            .flat_map(|call| {
+                [include_str!("window.rs"), include_str!("shortcuts.rs")]
+                    .into_iter()
+                    .flat_map(move |file| file.split(call).skip(1))
+            })
             .filter_map(|rest| rest.split('"').next());
         let mut checked = 0;
         for id in ids {

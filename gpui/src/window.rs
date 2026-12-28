@@ -30,6 +30,7 @@ use crate::{
     panes::{Toward, Tree},
     profiles::ProfileEditor,
     settings::Panel,
+    shortcuts::ShortcutsPage,
     terminal::{Palette, Terminal, dropped_text},
     terminal_theme::terminal_themes,
     text::{label, text},
@@ -50,7 +51,10 @@ struct Run(KeyBindAction);
 struct OpenProfile(u64);
 
 actions!(terminal_find, [FindNext, FindPrevious, CloseFind]);
-actions!(terminal_link, [OpenLink, ShowAbout, CopyLink]);
+actions!(
+    terminal_link,
+    [OpenLink, ShowAbout, ShowShortcuts, CopyLink]
+);
 
 pub fn bind_keys(cx: &mut App) {
     let find = Some(FIND);
@@ -122,6 +126,7 @@ pub struct Terminals {
     pub(crate) fixed_width: Vec<String>,
     pub(crate) profile_editor: Option<ProfileEditor>,
     pub(crate) scheme_errors: Vec<String>,
+    pub(crate) shortcuts: ShortcutsPage,
 }
 
 /// The set font, or else the first fixed-width family that is installed.
@@ -252,6 +257,7 @@ impl Terminals {
             panel: None,
             fixed_width: Vec::new(),
             profile_editor: None,
+            shortcuts: ShortcutsPage::default(),
             scheme_errors: Vec::new(),
             menu,
             context,
@@ -567,6 +573,10 @@ impl Terminals {
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
+        if self.capture_key(keystroke, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         // Escape puts an open menu away, and the shell does not hear of it.
         if keystroke.key == "escape" {
             let menus = [self.menu.clone(), self.context.clone()];
@@ -1049,6 +1059,7 @@ impl Terminals {
                 .checked(self.maximized),
             MenuEntry::Divider,
             MenuEntry::new(label("menu-settings"), Run(A::Settings)),
+            MenuEntry::new(label("menu-keyboard-shortcuts"), ShowShortcuts),
             MenuEntry::new(label("menu-about"), ShowAbout),
         ];
         vec![
@@ -1282,6 +1293,9 @@ impl Render for Terminals {
             .on_action(cx.listener(|this, run: &Run, window, cx| this.run(run.0, window, cx)))
             .on_action(cx.listener(|this, open: &OpenProfile, _, cx| {
                 this.open_tab(Some(ProfileId(open.0)), tty::Options::default(), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
+                this.toggle_panel(Panel::Shortcuts, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowAbout, window, cx| {
                 this.toggle_panel(Panel::About, window, cx);

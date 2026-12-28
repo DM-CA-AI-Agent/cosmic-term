@@ -9,6 +9,7 @@ mod panes;
 mod profiles;
 mod schemes;
 mod settings;
+mod shortcuts;
 mod terminal;
 #[path = "../../src/terminal_theme.rs"]
 mod terminal_theme;

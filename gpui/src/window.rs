@@ -29,6 +29,7 @@ use crate::{
     keys::{KeyBindAction, KeyMap},
     panes::{Toward, Tree},
     profiles::ProfileEditor,
+    settings::Panel,
     terminal::{Palette, Terminal, dropped_text},
     terminal_theme::terminal_themes,
     text::{label, text},
@@ -49,7 +50,7 @@ struct Run(KeyBindAction);
 struct OpenProfile(u64);
 
 actions!(terminal_find, [FindNext, FindPrevious, CloseFind]);
-actions!(terminal_link, [OpenLink, CopyLink]);
+actions!(terminal_link, [OpenLink, ShowAbout, CopyLink]);
 
 pub fn bind_keys(cx: &mut App) {
     let find = Some(FIND);
@@ -116,7 +117,7 @@ pub struct Terminals {
     menu: Entity<MenuState>,
     context: Entity<MenuState>,
     error: Option<SharedString>,
-    pub(crate) show_settings: bool,
+    pub(crate) panel: Option<Panel>,
     /// Found the first time the settings are opened.
     pub(crate) fixed_width: Vec<String>,
     pub(crate) profile_editor: Option<ProfileEditor>,
@@ -248,7 +249,7 @@ impl Terminals {
             menu_link: None,
             scrolled: Default::default(),
             find: None,
-            show_settings: false,
+            panel: None,
             fixed_width: Vec::new(),
             profile_editor: None,
             scheme_errors: Vec::new(),
@@ -558,7 +559,7 @@ impl Terminals {
             A::ZoomReset => self.zoom = 0,
             // These need the settings page and the password manager, which are
             // not part of this front end yet.
-            A::Settings => self.toggle_settings(window, cx),
+            A::Settings => self.toggle_panel(Panel::Settings, window, cx),
             A::PasswordManager | A::Disable => {}
         }
         cx.notify();
@@ -1048,6 +1049,7 @@ impl Terminals {
                 .checked(self.maximized),
             MenuEntry::Divider,
             MenuEntry::new(label("menu-settings"), Run(A::Settings)),
+            MenuEntry::new(label("menu-about"), ShowAbout),
         ];
         vec![
             (label("file"), file),
@@ -1281,6 +1283,9 @@ impl Render for Terminals {
             .on_action(cx.listener(|this, open: &OpenProfile, _, cx| {
                 this.open_tab(Some(ProfileId(open.0)), tty::Options::default(), cx);
             }))
+            .on_action(cx.listener(|this, _: &ShowAbout, window, cx| {
+                this.toggle_panel(Panel::About, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &OpenLink, _, cx| {
                 if let Some(link) = &this.menu_link {
                     cx.open_url(link);
@@ -1304,7 +1309,7 @@ impl Render for Terminals {
                     .flex_1()
                     .min_h_0()
                     .child(shells)
-                    .children(self.settings_panel(cx)),
+                    .children(self.side_panel(cx)),
             )
             .children(error)
             .children(self.find_bar(cx));

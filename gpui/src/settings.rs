@@ -3,7 +3,9 @@
 //! The settings panel down the right of the window.
 
 use cosmic_config::{Config as Handler, ConfigSet};
-use cosmic_gpui::{CosmicTheme, Dropdown, divider, heading, icon_button, rgba, scroll, switch};
+use cosmic_gpui::{
+    CosmicTheme, Dropdown, about, divider, heading, icon_button, rgba, scroll, switch,
+};
 use gpui::{AnyElement, Context, IntoElement, SharedString, Window, div, font, prelude::*, px};
 
 use crate::{
@@ -13,6 +15,14 @@ use crate::{
 };
 
 const WIDTH: f32 = 320.0;
+const REPOSITORY: &str = "https://github.com/pop-os/cosmic-term";
+
+/// What the panel down the right shows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Panel {
+    Settings,
+    About,
+}
 const ZOOM_STEPS: [u16; 6] = [25, 50, 75, 100, 150, 200];
 
 type Outcome = Result<(), cosmic_config::Error>;
@@ -332,21 +342,46 @@ impl Terminals {
             .child(self.scheme_rows(cx))
     }
 
-    pub(crate) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_settings = !self.show_settings;
-        if self.show_settings && self.fixed_width.is_empty() {
+    pub(crate) fn toggle_panel(
+        &mut self,
+        panel: Panel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.panel = (self.panel != Some(panel)).then_some(panel);
+        if self.panel == Some(Panel::Settings) && self.fixed_width.is_empty() {
             self.fixed_width = fixed_width_fonts(window);
         }
         window.focus(&self.focus, cx);
         cx.notify();
     }
 
-    pub(crate) fn settings_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.show_settings {
-            return None;
-        }
+    pub(crate) fn side_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let panel = self.panel?;
         let border = rgba(CosmicTheme::get(cx).primary(false).divider);
-        let title: SharedString = text("settings");
+        let (title, content): (SharedString, AnyElement) = match panel {
+            Panel::Settings => (
+                text("settings"),
+                scroll("settings", self.settings_rows(cx))
+                    .flex_1()
+                    .into_any_element(),
+            ),
+            Panel::About => (
+                label("menu-about"),
+                about(
+                    APP_ID,
+                    text("cosmic-terminal"),
+                    env!("CARGO_PKG_VERSION"),
+                    "GPL-3.0-only",
+                    [
+                        (text("repository"), REPOSITORY.to_owned()),
+                        (text("support"), format!("{REPOSITORY}/issues")),
+                    ],
+                    cx,
+                )
+                .into_any_element(),
+            ),
+        };
         let header = div()
             .flex()
             .flex_none()
@@ -354,8 +389,9 @@ impl Terminals {
             .justify_between()
             .child(heading(title))
             .child(
-                icon_button("close-settings", "window-close-symbolic", "\u{d7}", cx)
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
+                icon_button("close-panel", "window-close-symbolic", "\u{d7}", cx).on_click(
+                    cx.listener(move |this, _, window, cx| this.toggle_panel(panel, window, cx)),
+                ),
             );
         Some(
             div()
@@ -369,7 +405,7 @@ impl Terminals {
                 .border_l_1()
                 .border_color(border)
                 .child(header)
-                .child(scroll("settings", self.settings_rows(cx)).flex_1())
+                .child(content)
                 .into_any_element(),
         )
     }

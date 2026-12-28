@@ -18,9 +18,9 @@ use cosmic_gpui::{
 use futures::{StreamExt, channel::mpsc};
 use gpui::{
     Action, AnyElement, App, ClipboardItem, ClipboardKind, Context, Entity, FocusHandle, Focusable,
-    KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ScrollEvent, SharedString, Subscription, Window, WindowBackgroundAppearance, actions, div,
-    prelude::*, px,
+    KeyBinding, KeyDownEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, ScrollEvent, SharedString, Subscription, Window,
+    WindowBackgroundAppearance, actions, div, prelude::*, px,
 };
 
 use crate::{
@@ -48,6 +48,7 @@ struct Run(KeyBindAction);
 struct OpenProfile(u64);
 
 actions!(terminal_find, [FindNext, FindPrevious, CloseFind]);
+actions!(terminal_link, [OpenLink, CopyLink]);
 
 pub fn bind_keys(cx: &mut App) {
     let find = Some(FIND);
@@ -104,6 +105,11 @@ pub struct Terminals {
     /// The terminal that was last told it has the keyboard.
     told: Option<u64>,
     drag: Option<Drag>,
+    /// Where the mouse was last seen, and whether Ctrl is held.
+    pub(crate) pointer: Option<gpui::Point<Pixels>>,
+    pub(crate) control: bool,
+    /// The link the context menu was opened on.
+    menu_link: Option<String>,
     scrolled: gpui::Point<f32>,
     find: Option<Find>,
     menu: Entity<MenuState>,
@@ -226,6 +232,9 @@ impl Terminals {
             events,
             told: None,
             drag: None,
+            pointer: None,
+            control: false,
+            menu_link: None,
             scrolled: Default::default(),
             find: None,
             menu,
@@ -773,9 +782,14 @@ impl Terminals {
             return;
         }
         match button {
-            Button::Right => self
-                .context
-                .update(cx, |menu, cx| menu.open_at(event.position, window, cx)),
+            Button::Right => {
+                self.menu_link = self.current_mut().and_then(|tab| {
+                    let point = tab.terminal.point(column, row);
+                    tab.terminal.link_at(point)
+                });
+                self.context
+                    .update(cx, |menu, cx| menu.open_at(event.position, window, cx));
+            }
             Button::Middle => self.paste(ClipboardKind::Primary, cx),
             _ => {
                 let Some(tab) = self.current_mut() else {
@@ -813,6 +827,13 @@ impl Terminals {
     }
 
     fn pointer_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let held = event.modifiers.control;
+        // Only Ctrl shows anything under the pointer, so only then redraw.
+        if held || self.control {
+            cx.notify();
+        }
+        self.pointer = Some(event.position);
+        self.control = held;
         let Some(drag) = self.drag else {
             return;
         };
@@ -948,9 +969,17 @@ impl Terminals {
         ]
     }
 
-    fn context_entries() -> Vec<MenuEntry> {
+    fn context_entries(&self) -> Vec<MenuEntry> {
         use KeyBindAction as A;
-        let mut entries = Self::edit_entries();
+        let mut entries = Vec::new();
+        if self.menu_link.is_some() {
+            entries.extend([
+                MenuEntry::new(label("open-link"), OpenLink),
+                MenuEntry::new(label("copy-link"), CopyLink),
+                MenuEntry::Divider,
+            ]);
+        }
+        entries.extend(Self::edit_entries());
         entries.extend([
             MenuEntry::Divider,
             MenuEntry::new(label("split-horizontal"), Run(A::PaneSplitHorizontal)),
@@ -1219,6 +1248,20 @@ impl Render for Terminals {
             .on_action(cx.listener(|this, open: &OpenProfile, _, cx| {
                 this.open_tab(Some(ProfileId(open.0)), tty::Options::default(), cx);
             }))
+            .on_action(cx.listener(|this, _: &OpenLink, _, cx| {
+                if let Some(link) = &this.menu_link {
+                    cx.open_url(link);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CopyLink, _, cx| {
+                if let Some(link) = this.menu_link.clone() {
+                    cx.write_clipboard(ClipboardKind::Standard, ClipboardItem::new_string(link));
+                }
+            }))
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
+                this.control = event.modifiers.control;
+                cx.notify();
+            }))
             .on_mouse_move(cx.listener(|this, event, _, cx| this.pointer_moved(event, cx)))
             .capture_any_mouse_up(cx.listener(|this, event, _, cx| this.pointer_up(event, cx)))
             .children(header)
@@ -1233,7 +1276,7 @@ impl Render for Terminals {
             .child(body)
             .children(context_menu(
                 &self.context,
-                Self::context_entries(),
+                self.context_entries(),
                 window,
                 cx,
             ))

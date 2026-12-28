@@ -308,10 +308,23 @@ impl Terminal {
     /// The link under `point`: one the program marked, or an address in the text.
     pub fn link_at(&mut self, point: Point) -> Option<String> {
         let term = self.term.lock();
-        if let Some(link) = term.grid()[point].hyperlink() {
-            return Some(link.uri().to_owned());
-        }
-        link_in_text(&term, &mut self.url, point)
+        link_span(&term, &mut self.url, point).map(|link| link.address)
+    }
+
+    /// The rows and columns on screen of the link at the cell (`column`, `row`),
+    /// as (row, first column, column after the last).
+    pub fn link_cells(&mut self, column: usize, row: usize) -> Vec<(usize, usize, usize)> {
+        let point = self.point(column, row);
+        let term = self.term.lock();
+        link_span(&term, &mut self.url, point).map_or_else(Vec::new, |link| {
+            cells_on_screen(
+                link.start,
+                link.end,
+                term.grid().display_offset(),
+                term.columns(),
+                term.screen_lines(),
+            )
+        })
     }
 }
 
@@ -323,13 +336,79 @@ impl Drop for Terminal {
     }
 }
 
-fn link_in_text<T>(term: &Term<T>, url: &mut RegexSearch, point: Point) -> Option<String> {
+struct Link {
+    address: String,
+    start: Point,
+    /// The last cell, inclusive.
+    end: Point,
+}
+
+fn link_span<T>(term: &Term<T>, url: &mut RegexSearch, point: Point) -> Option<Link> {
+    if let Some(marked) = term.grid()[point].hyperlink() {
+        // The neighbouring cells that carry the same mark.
+        let same = |at: Point| term.grid()[at].hyperlink().as_ref() == Some(&marked);
+        let first = term.line_search_left(point);
+        let last = term.line_search_right(point);
+        let (mut start, mut end) = (point, point);
+        while start > first && same(start.sub(term, Boundary::Grid, 1)) {
+            start = start.sub(term, Boundary::Grid, 1);
+        }
+        while end < last && same(end.add(term, Boundary::Grid, 1)) {
+            end = end.add(term, Boundary::Grid, 1);
+        }
+        return Some(Link {
+            address: marked.uri().to_owned(),
+            start,
+            end,
+        });
+    }
     let start = term.line_search_left(point);
     let end = term.line_search_right(point);
     let found = RegexIter::new(start, end, Direction::Right, term, url)
         .find(|found| found.contains(&point))?;
-    let link = term.bounds_to_string(*found.start(), *found.end());
-    Some(trim_url(&link).to_owned())
+    let text = term.bounds_to_string(*found.start(), *found.end());
+    let address = trim_url(&text);
+    // The dropped punctuation is all one cell wide.
+    let dropped = text.chars().count() - address.chars().count();
+    Some(Link {
+        address: address.to_owned(),
+        start: *found.start(),
+        end: found.end().sub(term, Boundary::Grid, dropped),
+    })
+}
+
+#[cfg(test)]
+fn link_in_text<T>(term: &Term<T>, url: &mut RegexSearch, point: Point) -> Option<String> {
+    link_span(term, url, point).map(|link| link.address)
+}
+
+/// The part of the span from `start` to `end` that is on screen, row by row.
+fn cells_on_screen(
+    start: Point,
+    end: Point,
+    display_offset: usize,
+    columns: usize,
+    lines: usize,
+) -> Vec<(usize, usize, usize)> {
+    (start.line.0..=end.line.0)
+        .filter_map(|line| {
+            let row = usize::try_from(line + display_offset as i32).ok()?;
+            if row >= lines {
+                return None;
+            }
+            let from = if line == start.line.0 {
+                start.column.0
+            } else {
+                0
+            };
+            let to = if line == end.line.0 {
+                end.column.0 + 1
+            } else {
+                columns
+            };
+            Some((row, from, to))
+        })
+        .collect()
 }
 
 /// Drops punctuation that more likely belongs to the sentence around an address.
@@ -644,5 +723,21 @@ mod tests {
             Some("http://x.io")
         );
         assert_eq!(link_in_text(&term, &mut url, at(1)), None);
+        let link = link_span(&term, &mut url, at(8)).unwrap();
+        assert_eq!((link.start, link.end), (at(6), at(16)));
+    }
+
+    #[test]
+    fn a_wrapped_link_is_underlined_on_each_of_its_rows() {
+        let span = |line, column| Point::new(Line(line), Column(column));
+        assert_eq!(
+            cells_on_screen(span(-1, 6), span(1, 2), 0, 10, 3),
+            [(0, 0, 10), (1, 0, 3)]
+        );
+        // Scrolled back one line, the row above comes into view.
+        assert_eq!(
+            cells_on_screen(span(-1, 6), span(0, 2), 1, 10, 3),
+            [(0, 6, 10), (1, 0, 3)]
+        );
     }
 }

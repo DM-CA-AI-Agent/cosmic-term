@@ -54,6 +54,8 @@ impl Layout {
 /// What [`Terminals::lay_out`] found for one frame.
 pub struct Frame {
     screen: Screen,
+    /// The cells of the link Ctrl is held over.
+    link: Vec<(usize, usize, usize)>,
     layout: Layout,
     font: Font,
     font_size: Pixels,
@@ -119,6 +121,14 @@ impl Terminals {
             cell_height: line_height as u16,
         });
         tab.terminal.ack_wakeup();
+        // Found afresh each frame, so it stays right when the text scrolls.
+        let link = match self.pointer {
+            Some(position) if self.control && bounds.contains(&position) => {
+                let (column, row, _) = layout.cell_at(position);
+                tab.terminal.link_cells(column, row)
+            }
+            _ => Vec::new(),
+        };
         let palette = Palette {
             scheme: &scheme,
             foreground,
@@ -127,6 +137,7 @@ impl Terminals {
         let screen = screen(&tab.terminal.term.lock(), palette, focused, bright_bold);
         Some(Frame {
             screen,
+            link,
             layout,
             font,
             font_size: px(font_size),
@@ -202,6 +213,15 @@ impl Terminals {
                     log::error!("cannot draw the text: {error}");
                 }
             }
+        }
+
+        let ink = color(Self::theme_colors(cx).0);
+        for &(row, from, to) in &frame.link {
+            let line = Bounds::new(
+                at(from, row) + point(px(0.0), cell.height - px(2.0)),
+                size(cell.width * (to - from) as f32, px(1.0)),
+            );
+            window.paint_quad(fill(line, ink));
         }
 
         if let Some(cursor) = &frame.screen.cursor {

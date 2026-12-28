@@ -377,6 +377,19 @@ fn link_span<T>(term: &Term<T>, url: &mut RegexSearch, point: Point) -> Option<L
     })
 }
 
+/// Dropped files as they are typed at a shell prompt, quoted. A name with a control
+/// character is left out: quoting does not stop the terminal itself from acting on
+/// one, so that a file name could interrupt or run something.
+pub fn dropped_text(paths: &[PathBuf]) -> Option<String> {
+    let names = paths
+        .iter()
+        .filter_map(|path| path.to_str())
+        .filter(|name| !name.chars().any(char::is_control));
+    shlex::try_join(names)
+        .ok()
+        .filter(|joined| !joined.is_empty())
+}
+
 #[cfg(test)]
 fn link_in_text<T>(term: &Term<T>, url: &mut RegexSearch, point: Point) -> Option<String> {
     link_span(term, url, point).map(|link| link.address)
@@ -676,6 +689,24 @@ mod tests {
             background: BLACK,
         };
         screen(term, palette, true, false)
+    }
+
+    #[test]
+    fn dropped_files_are_quoted_and_names_that_type_keys_are_left_out() {
+        let paths: Vec<PathBuf> = [
+            "/a/plain",
+            "/a/two words",
+            "/a/$(rm)",
+            "/a/x\ny",
+            "/a/\u{3}",
+        ]
+        .map(PathBuf::from)
+        .to_vec();
+        assert_eq!(
+            dropped_text(&paths).unwrap(),
+            "/a/plain '/a/two words' '/a/$(rm)'"
+        );
+        assert_eq!(dropped_text(&paths[3..]), None);
     }
 
     #[test]

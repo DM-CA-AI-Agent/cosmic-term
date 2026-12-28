@@ -17,10 +17,10 @@ use cosmic_gpui::{
 };
 use futures::{StreamExt, channel::mpsc};
 use gpui::{
-    Action, AnyElement, App, ClipboardItem, ClipboardKind, Context, Entity, FocusHandle, Focusable,
-    KeyBinding, KeyDownEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, ScrollEvent, SharedString, Subscription, Window,
-    WindowBackgroundAppearance, actions, div, prelude::*, px,
+    Action, AnyElement, App, ClipboardItem, ClipboardKind, Context, Entity, ExternalPaths,
+    FocusHandle, Focusable, KeyBinding, KeyDownEvent, ModifiersChangedEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString, Subscription,
+    Window, WindowBackgroundAppearance, actions, div, prelude::*, px,
 };
 
 use crate::{
@@ -28,7 +28,7 @@ use crate::{
     input::{self, Button, MouseEncoding, MouseKind},
     keys::{KeyBindAction, KeyMap},
     panes::{Toward, Tree},
-    terminal::{Palette, Terminal},
+    terminal::{Palette, Terminal, dropped_text},
     terminal_theme::terminal_themes,
     text::{label, text},
     view::{Layout, SCROLLBAR},
@@ -1106,6 +1106,16 @@ impl Terminals {
                 this.pointer_down(pane, event, window, cx);
             }))
             .on_scroll(cx.listener(move |this, event, _, cx| this.wheel(pane, event, cx)))
+            .on_drop(cx.listener(move |this, files: &ExternalPaths, window, cx| {
+                this.focused = pane;
+                if let Some(text) = dropped_text(files.paths())
+                    && let Some(tab) = this.current()
+                {
+                    tab.terminal.paste(&text);
+                }
+                window.focus(&this.focus, cx);
+                cx.notify();
+            }))
             .when(self.config.focus_follow_mouse, |area| {
                 area.on_hover(cx.listener(move |this, hovered, _, cx| {
                     if *hovered {

@@ -4,8 +4,11 @@
 
 use std::{collections::BTreeMap, fs, io::Read, path::Path};
 
-use cosmic_gpui::{Button, ButtonKind, caption, divider, heading};
-use gpui::{Context, IntoElement, PathPromptOptions, Window, div, prelude::*, px};
+use cosmic_gpui::{Button, ButtonKind, TextInput, TextInputEvent, caption, divider, heading};
+use gpui::{
+    Context, Entity, Focusable, IntoElement, PathPromptOptions, Subscription, Window, div,
+    prelude::*, px,
+};
 
 use crate::{
     config::{ColorScheme, ColorSchemeId, ColorSchemeKind},
@@ -16,6 +19,24 @@ use crate::{
 
 /// Far more than a scheme needs, so that a wrong file is not read into memory.
 const LIMIT: u64 = 64 * 1024;
+
+/// The color scheme whose name is being typed over.
+pub(crate) struct Renaming {
+    kind: ColorSchemeKind,
+    id: ColorSchemeId,
+    input: Entity<TextInput>,
+    _submitted: Subscription,
+}
+
+/// Gives a scheme a new name. An empty one is not taken.
+fn rename(schemes: &mut BTreeMap<ColorSchemeId, ColorScheme>, id: ColorSchemeId, name: &str) {
+    let name = name.trim();
+    if let Some(scheme) = schemes.get_mut(&id)
+        && !name.is_empty()
+    {
+        scheme.name = name.to_owned();
+    }
+}
 
 fn read(path: &Path) -> Result<ColorScheme, String> {
     let mut contents = String::new();
@@ -60,6 +81,46 @@ impl Terminals {
             window,
             cx,
         );
+    }
+
+    fn start_rename(
+        &mut self,
+        kind: ColorSchemeKind,
+        id: ColorSchemeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(scheme) = self.config.color_schemes(kind).get(&id) else {
+            return;
+        };
+        let name = scheme.name.clone();
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(text("rename"), cx);
+            input.set_text(&name, cx);
+            input
+        });
+        let submitted = cx.subscribe_in(
+            &input,
+            window,
+            move |this, input, event: &TextInputEvent, window, cx| {
+                if *event != TextInputEvent::Submitted {
+                    return;
+                }
+                let name = input.read(cx).text().to_owned();
+                this.renaming = None;
+                this.save_schemes(kind, |all| rename(all, id, &name), window, cx);
+                window.focus(&this.focus, cx);
+                cx.notify();
+            },
+        );
+        window.focus(&input.focus_handle(cx), cx);
+        self.renaming = Some(Renaming {
+            kind,
+            id,
+            input,
+            _submitted: submitted,
+        });
+        cx.notify();
     }
 
     fn import_schemes(
@@ -147,6 +208,25 @@ impl Terminals {
         ] {
             rows = rows.child(caption(text(title)));
             for (name, id) in self.config.color_scheme_names(kind) {
+                if let Some(renaming) = &self.renaming
+                    && (renaming.kind, renaming.id) == (kind, id)
+                {
+                    rows = rows.child(renaming.input.clone());
+                    continue;
+                }
+                let renamed = Button::new(
+                    ("rename", id.0 * 2 + u64::from(key == "light")),
+                    text("rename"),
+                )
+                .kind(ButtonKind::Text)
+                .on_click({
+                    let this = cx.weak_entity();
+                    move |_, window, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            this.start_rename(kind, id, window, cx);
+                        });
+                    }
+                });
                 let export = Button::new((key, id.0 * 2), text("export"))
                     .kind(ButtonKind::Text)
                     .on_click({
@@ -180,7 +260,14 @@ impl Terminals {
                         .items_center()
                         .justify_between()
                         .child(div().min_w_0().truncate().child(name))
-                        .child(div().flex().flex_none().child(export).child(delete)),
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .child(renamed)
+                                .child(export)
+                                .child(delete),
+                        ),
                 );
             }
             let this = cx.weak_entity();
@@ -224,6 +311,17 @@ mod tests {
         assert!(read(&folder.join("missing.ron")).is_err());
 
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_scheme_keeps_its_name_rather_than_losing_it() {
+        let mut schemes = BTreeMap::new();
+        add(&mut schemes, ColorScheme::default());
+        rename(&mut schemes, ColorSchemeId(0), "  Mine ");
+        rename(&mut schemes, ColorSchemeId(0), "   ");
+        rename(&mut schemes, ColorSchemeId(9), "Other");
+        assert_eq!(schemes[&ColorSchemeId(0)].name, "Mine");
+        assert_eq!(schemes.len(), 1);
     }
 
     #[test]

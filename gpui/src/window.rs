@@ -29,6 +29,7 @@ use crate::{
     keys::{KeyBindAction, KeyMap},
     panes::{Toward, Tree},
     profiles::ProfileEditor,
+    schemes::Renaming,
     settings::Panel,
     shortcuts::ShortcutsPage,
     terminal::{Palette, Terminal, dropped_text},
@@ -126,6 +127,7 @@ pub struct Terminals {
     pub(crate) fixed_width: Vec<String>,
     pub(crate) profile_editor: Option<ProfileEditor>,
     pub(crate) scheme_errors: Vec<String>,
+    pub(crate) renaming: Option<Renaming>,
     pub(crate) shortcuts: ShortcutsPage,
 }
 
@@ -259,6 +261,7 @@ impl Terminals {
             profile_editor: None,
             shortcuts: ShortcutsPage::default(),
             scheme_errors: Vec::new(),
+            renaming: None,
             menu,
             context,
             error: None,

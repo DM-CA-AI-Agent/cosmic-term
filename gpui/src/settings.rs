@@ -350,6 +350,7 @@ impl Terminals {
         cx: &mut Context<Self>,
     ) {
         self.panel = (self.panel != Some(panel)).then_some(panel);
+        self.renaming = None;
         if self.panel == Some(Panel::Settings) && self.fixed_width.is_empty() {
             self.fixed_width = fixed_width_fonts(window);
         }

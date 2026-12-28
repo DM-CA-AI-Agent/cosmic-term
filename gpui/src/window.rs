@@ -88,7 +88,7 @@ struct Find {
 
 pub struct Terminals {
     pub(crate) config: Config,
-    themes: HashMap<(String, ColorSchemeKind), Colors>,
+    pub(crate) themes: HashMap<(String, ColorSchemeKind), Colors>,
     keys: KeyMap,
     pub(crate) tabs: HashMap<u64, Tab>,
     panes: HashMap<u64, Pane>,
@@ -115,6 +115,9 @@ pub struct Terminals {
     menu: Entity<MenuState>,
     context: Entity<MenuState>,
     error: Option<SharedString>,
+    pub(crate) show_settings: bool,
+    /// Found the first time the settings are opened.
+    pub(crate) fixed_width: Vec<String>,
 }
 
 /// The set font, or else the first fixed-width family that is installed.
@@ -148,7 +151,12 @@ fn themes(config: &Config) -> HashMap<(String, ColorSchemeKind), Colors> {
 
 impl Terminals {
     /// Takes on settings that changed while the window was open.
-    fn apply_config(&mut self, config: Config, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn apply_config(
+        &mut self,
+        config: Config,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if config == self.config {
             return;
         }
@@ -237,6 +245,8 @@ impl Terminals {
             menu_link: None,
             scrolled: Default::default(),
             find: None,
+            show_settings: false,
+            fixed_width: Vec::new(),
             menu,
             context,
             error: None,
@@ -543,7 +553,8 @@ impl Terminals {
             A::ZoomReset => self.zoom = 0,
             // These need the settings page and the password manager, which are
             // not part of this front end yet.
-            A::Settings | A::PasswordManager | A::Disable => {}
+            A::Settings => self.toggle_settings(window, cx),
+            A::PasswordManager | A::Disable => {}
         }
         cx.notify();
     }
@@ -986,6 +997,8 @@ impl Terminals {
             MenuEntry::new(label("split-vertical"), Run(A::PaneSplitVertical)),
             MenuEntry::new(label("new-tab"), Run(A::TabNew)),
             MenuEntry::new(label("close-tab"), Run(A::TabClose)),
+            MenuEntry::Divider,
+            MenuEntry::new(label("menu-settings"), Run(A::Settings)),
         ]);
         entries
     }
@@ -1028,6 +1041,8 @@ impl Terminals {
             MenuEntry::new(label("split-vertical"), Run(A::PaneSplitVertical)),
             MenuEntry::new(label("pane-toggle-maximize"), Run(A::PaneToggleMaximized))
                 .checked(self.maximized),
+            MenuEntry::Divider,
+            MenuEntry::new(label("menu-settings"), Run(A::Settings)),
         ];
         vec![
             (label("file"), file),
@@ -1131,7 +1146,9 @@ impl Terminals {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .when(split, |pane| pane.border_1().border_color(border))
+            .when(split && self.config.show_pane_borders, |pane| {
+                pane.border_1().border_color(border)
+            })
             .children(self.tab_bar(pane, cx))
             .child(area)
             .into_any_element()
@@ -1240,6 +1257,7 @@ impl Render for Terminals {
         let shells = div()
             .flex()
             .flex_1()
+            .min_w_0()
             .min_h_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
@@ -1275,7 +1293,14 @@ impl Render for Terminals {
             .on_mouse_move(cx.listener(|this, event, _, cx| this.pointer_moved(event, cx)))
             .capture_any_mouse_up(cx.listener(|this, event, _, cx| this.pointer_up(event, cx)))
             .children(header)
-            .child(shells)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(shells)
+                    .children(self.settings_panel(cx)),
+            )
             .children(error)
             .children(self.find_bar(cx));
 

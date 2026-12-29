@@ -84,6 +84,7 @@ no-shortcuts = No shortcuts
 password-manager = Password manager
 paste-primary = Paste primary
 replace = Replace
+save = Save
 reset-to-default = Reset to default
 shortcut-capture-hint = Press the key combination
 shortcut-group-clipboard = Clipboard

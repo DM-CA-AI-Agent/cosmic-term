@@ -1,588 +1,235 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use cosmic::widget::menu::key_bind::{KeyBind, Modifier};
-use cosmic::{
-    iced::core::keyboard::key::Named,
-    iced::keyboard::{Key, Modifiers},
+//! The keyboard shortcuts page: what each action is bound to, and changing it.
+
+use cosmic_gpui::{
+    Button, ButtonKind, TextInput, TextInputEvent, caption, divider, heading, icon_button,
 };
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use gpui::{Context, Entity, Keystroke, SharedString, Window, div, prelude::*, px};
 
-use crate::{Action, fl};
+use crate::{
+    keys::{self, Binding, KeyBindAction, Shortcuts},
+    settings::write,
+    text::{fill, label, text},
+    window::Terminals,
+};
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
-pub enum ModifierName {
-    Ctrl,
-    Shift,
-    Alt,
-    Super,
+/// What the page is in the middle of.
+#[derive(Default)]
+pub(crate) struct ShortcutsPage {
+    /// Made the first time the page is shown.
+    search: Option<Entity<TextInput>>,
+    /// The action waiting for keys to be pressed.
+    capture: Option<KeyBindAction>,
+    /// Keys pressed for that action which already do something else.
+    taken: Option<(Binding, KeyBindAction)>,
 }
 
-impl ModifierName {
-    fn to_modifier(self) -> Modifier {
-        match self {
-            Self::Ctrl => Modifier::Ctrl,
-            Self::Shift => Modifier::Shift,
-            Self::Alt => Modifier::Alt,
-            Self::Super => Modifier::Super,
+fn action_name(action: KeyBindAction) -> SharedString {
+    match action.label_id() {
+        (id, Some(number)) => fill(id, &[("number", number.to_string())]),
+        (id, None) => label(id),
+    }
+}
+
+impl Terminals {
+    fn save_shortcuts(
+        &mut self,
+        change: impl FnOnce(&mut Shortcuts),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.save(
+            |config, handler| {
+                let mut shortcuts = config.shortcuts_custom.clone();
+                change(&mut shortcuts);
+                let field = &mut config.shortcuts_custom;
+                write(handler, "shortcuts_custom", field, shortcuts)
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn capture(
+        &mut self,
+        action: Option<KeyBindAction>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.shortcuts.capture = action;
+        self.shortcuts.taken = None;
+        // The keys have to reach the window, not the search field.
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Takes a key press for the shortcut being set. `false` if none is.
+    pub(crate) fn capture_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(action) = self.shortcuts.capture else {
+            return false;
+        };
+        if keystroke.key == "escape" && !keystroke.modifiers.modified() {
+            self.capture(None, window, cx);
+            return true;
         }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
-pub struct Binding {
-    pub modifiers: Vec<ModifierName>,
-    pub key: String,
-}
-
-impl Binding {
-    fn to_key_bind(&self) -> Option<KeyBind> {
-        let key = key_from_string(&self.key)?;
-        let mut modifiers = Vec::new();
-        for modifier in [
-            ModifierName::Ctrl,
-            ModifierName::Shift,
-            ModifierName::Alt,
-            ModifierName::Super,
-        ] {
-            if self.modifiers.contains(&modifier) {
-                modifiers.push(modifier.to_modifier());
-            }
+        // Nothing more is taken while the question about the last keys stands.
+        if self.shortcuts.taken.is_some() {
+            return true;
         }
-
-        Some(KeyBind { modifiers, key })
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub enum KeyBindAction {
-    Disable,
-    ClearScrollback,
-    Copy,
-    CopyOrSigint,
-    Find,
-    PaneFocusDown,
-    PaneFocusLeft,
-    PaneFocusRight,
-    PaneFocusUp,
-    PaneSplitHorizontal,
-    PaneSplitVertical,
-    PaneToggleMaximized,
-    Paste,
-    PastePrimary,
-    #[cfg_attr(not(feature = "password_manager"), allow(dead_code))]
-    PasswordManager,
-    SelectAll,
-    Settings,
-    TabActivate0,
-    TabActivate1,
-    TabActivate2,
-    TabActivate3,
-    TabActivate4,
-    TabActivate5,
-    TabActivate6,
-    TabActivate7,
-    TabActivate8,
-    TabClose,
-    TabNew,
-    TabNext,
-    TabPrev,
-    TabMoveLeft,
-    TabMoveRight,
-    ToggleFullscreen,
-    WindowClose,
-    WindowNew,
-    ZoomIn,
-    ZoomOut,
-    ZoomReset,
-}
-
-impl KeyBindAction {
-    fn to_action(self) -> Option<Action> {
-        match self {
-            Self::Disable => None,
-            Self::ClearScrollback => Some(Action::ClearScrollback),
-            Self::Copy => Some(Action::Copy),
-            Self::CopyOrSigint => Some(Action::CopyOrSigint),
-            Self::Find => Some(Action::Find),
-            Self::PaneFocusDown => Some(Action::PaneFocusDown),
-            Self::PaneFocusLeft => Some(Action::PaneFocusLeft),
-            Self::PaneFocusRight => Some(Action::PaneFocusRight),
-            Self::PaneFocusUp => Some(Action::PaneFocusUp),
-            Self::PaneSplitHorizontal => Some(Action::PaneSplitHorizontal),
-            Self::PaneSplitVertical => Some(Action::PaneSplitVertical),
-            Self::PaneToggleMaximized => Some(Action::PaneToggleMaximized),
-            Self::Paste => Some(Action::Paste),
-            Self::PastePrimary => Some(Action::PastePrimary),
-            Self::SelectAll => Some(Action::SelectAll),
-            Self::Settings => Some(Action::Settings),
-            Self::TabActivate0 => Some(Action::TabActivate0),
-            Self::TabActivate1 => Some(Action::TabActivate1),
-            Self::TabActivate2 => Some(Action::TabActivate2),
-            Self::TabActivate3 => Some(Action::TabActivate3),
-            Self::TabActivate4 => Some(Action::TabActivate4),
-            Self::TabActivate5 => Some(Action::TabActivate5),
-            Self::TabActivate6 => Some(Action::TabActivate6),
-            Self::TabActivate7 => Some(Action::TabActivate7),
-            Self::TabActivate8 => Some(Action::TabActivate8),
-            Self::TabClose => Some(Action::TabClose),
-            Self::TabNew => Some(Action::TabNew),
-            Self::TabNext => Some(Action::TabNext),
-            Self::TabPrev => Some(Action::TabPrev),
-            Self::TabMoveLeft => Some(Action::TabMoveLeft),
-            Self::TabMoveRight => Some(Action::TabMoveRight),
-            Self::ToggleFullscreen => Some(Action::ToggleFullscreen),
-            Self::WindowClose => Some(Action::WindowClose),
-            Self::WindowNew => Some(Action::WindowNew),
-            Self::ZoomIn => Some(Action::ZoomIn),
-            Self::ZoomOut => Some(Action::ZoomOut),
-            Self::ZoomReset => Some(Action::ZoomReset),
-            Self::PasswordManager => {
-                #[cfg(feature = "password_manager")]
-                {
-                    Some(Action::PasswordManager)
-                }
-                #[cfg(not(feature = "password_manager"))]
-                {
-                    None
-                }
+        let Some(binding) = keys::binding_from(keystroke) else {
+            return true;
+        };
+        match keys::action_for(&self.config.shortcuts_custom, &binding) {
+            Some(existing) if existing != action => {
+                self.shortcuts.taken = Some((binding, existing));
+                cx.notify();
             }
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(transparent)]
-pub struct Shortcuts(pub BTreeMap<Binding, KeyBindAction>);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BindingSource {
-    Default,
-    Custom,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ResolvedBinding {
-    pub binding: Binding,
-    pub source: BindingSource,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ShortcutsConfig {
-    defaults: Shortcuts,
-    pub custom: Shortcuts,
-}
-
-impl ShortcutsConfig {
-    pub fn new(custom: Shortcuts) -> Self {
-        Self {
-            defaults: fallback_shortcuts(),
-            custom,
-        }
-    }
-
-    pub fn key_binds(&self) -> HashMap<KeyBind, Action> {
-        let mut binds = HashMap::new();
-        insert_shortcuts(&self.defaults, &mut binds, false);
-        insert_shortcuts(&self.custom, &mut binds, true);
-        binds
-    }
-
-    pub fn bindings_for_action(&self, action: KeyBindAction) -> (Vec<ResolvedBinding>, bool) {
-        let mut bindings = Vec::new();
-
-        let mut changed = false;
-        for (binding, default_action) in &self.defaults.0 {
-            if *default_action != action {
-                continue;
-            }
-
-            match self.custom.0.get(binding) {
-                Some(KeyBindAction::Disable) => {
-                    changed = true;
-                }
-                Some(custom_action) => {
-                    if *custom_action == action {
-                        bindings.push(ResolvedBinding {
-                            binding: binding.clone(),
-                            source: BindingSource::Custom,
-                        });
-                        changed = true;
-                    }
-                }
-                None => bindings.push(ResolvedBinding {
-                    binding: binding.clone(),
-                    source: BindingSource::Default,
-                }),
-            }
-        }
-
-        for (binding, custom_action) in &self.custom.0 {
-            if *custom_action == action
-                && !bindings.iter().any(|resolved| resolved.binding == *binding)
-            {
-                bindings.push(ResolvedBinding {
-                    binding: binding.clone(),
-                    source: BindingSource::Custom,
-                });
-                changed = true;
-            }
-        }
-
-        (bindings, changed)
-    }
-
-    pub fn action_for_binding(&self, binding: &Binding) -> Option<KeyBindAction> {
-        if let Some(action) = self.custom.0.get(binding) {
-            if *action == KeyBindAction::Disable {
-                return None;
-            }
-            return Some(*action);
-        }
-
-        self.defaults.0.get(binding).copied()
-    }
-
-    pub fn reset_action(&mut self, reset_action: KeyBindAction) {
-        self.custom.0.retain(|binding, action| {
-            if *action == reset_action {
-                // Remove any matching bindings
-                return false;
-            }
-            if let Some(default_action) = self.defaults.0.get(binding)
-                && *default_action == reset_action
-            {
-                // Remove binding that overrode a default
-                return false;
-            }
-            true
-        });
-    }
-}
-
-pub fn action_label(action: KeyBindAction) -> String {
-    match action {
-        KeyBindAction::Disable => fl!("disable"),
-        KeyBindAction::ClearScrollback => fl!("clear-scrollback"),
-        KeyBindAction::Copy => fl!("copy"),
-        KeyBindAction::CopyOrSigint => fl!("copy-or-sigint"),
-        KeyBindAction::Find => fl!("find"),
-        KeyBindAction::PaneFocusDown => fl!("focus-pane-down"),
-        KeyBindAction::PaneFocusLeft => fl!("focus-pane-left"),
-        KeyBindAction::PaneFocusRight => fl!("focus-pane-right"),
-        KeyBindAction::PaneFocusUp => fl!("focus-pane-up"),
-        KeyBindAction::PaneSplitHorizontal => fl!("split-horizontal"),
-        KeyBindAction::PaneSplitVertical => fl!("split-vertical"),
-        KeyBindAction::PaneToggleMaximized => fl!("pane-toggle-maximize"),
-        KeyBindAction::Paste => fl!("paste"),
-        KeyBindAction::PastePrimary => fl!("paste-primary"),
-        KeyBindAction::PasswordManager => fl!("password-manager"),
-        KeyBindAction::SelectAll => fl!("select-all"),
-        KeyBindAction::Settings => fl!("settings"),
-        KeyBindAction::TabActivate0 => fl!("tab-activate", number = 1),
-        KeyBindAction::TabActivate1 => fl!("tab-activate", number = 2),
-        KeyBindAction::TabActivate2 => fl!("tab-activate", number = 3),
-        KeyBindAction::TabActivate3 => fl!("tab-activate", number = 4),
-        KeyBindAction::TabActivate4 => fl!("tab-activate", number = 5),
-        KeyBindAction::TabActivate5 => fl!("tab-activate", number = 6),
-        KeyBindAction::TabActivate6 => fl!("tab-activate", number = 7),
-        KeyBindAction::TabActivate7 => fl!("tab-activate", number = 8),
-        KeyBindAction::TabActivate8 => fl!("tab-activate", number = 9),
-        KeyBindAction::TabClose => fl!("close-tab"),
-        KeyBindAction::TabNew => fl!("new-tab"),
-        KeyBindAction::TabNext => fl!("next-tab"),
-        KeyBindAction::TabPrev => fl!("previous-tab"),
-        KeyBindAction::TabMoveLeft => fl!("move-tab-left"),
-        KeyBindAction::TabMoveRight => fl!("move-tab-right"),
-        KeyBindAction::ToggleFullscreen => fl!("toggle-fullscreen"),
-        KeyBindAction::WindowClose => fl!("close-window"),
-        KeyBindAction::WindowNew => fl!("new-window"),
-        KeyBindAction::ZoomIn => fl!("zoom-in"),
-        KeyBindAction::ZoomOut => fl!("zoom-out"),
-        KeyBindAction::ZoomReset => fl!("zoom-reset"),
-    }
-}
-
-pub struct ShortcutGroup {
-    pub title: String,
-    pub actions: Vec<KeyBindAction>,
-}
-
-pub fn shortcut_groups() -> Vec<ShortcutGroup> {
-    let mut groups = Vec::new();
-    groups.push(ShortcutGroup {
-        title: fl!("shortcut-group-clipboard"),
-        actions: vec![
-            KeyBindAction::SelectAll,
-            KeyBindAction::Copy,
-            KeyBindAction::CopyOrSigint,
-            KeyBindAction::Paste,
-            KeyBindAction::PastePrimary,
-            KeyBindAction::Find,
-        ],
-    });
-    groups.push(ShortcutGroup {
-        title: fl!("shortcut-group-tabs"),
-        actions: vec![
-            KeyBindAction::TabNew,
-            KeyBindAction::TabClose,
-            KeyBindAction::TabNext,
-            KeyBindAction::TabPrev,
-            KeyBindAction::TabMoveLeft,
-            KeyBindAction::TabMoveRight,
-            KeyBindAction::TabActivate0,
-            KeyBindAction::TabActivate1,
-            KeyBindAction::TabActivate2,
-            KeyBindAction::TabActivate3,
-            KeyBindAction::TabActivate4,
-            KeyBindAction::TabActivate5,
-            KeyBindAction::TabActivate6,
-            KeyBindAction::TabActivate7,
-            KeyBindAction::TabActivate8,
-        ],
-    });
-    groups.push(ShortcutGroup {
-        title: fl!("splits"),
-        actions: vec![
-            KeyBindAction::PaneSplitHorizontal,
-            KeyBindAction::PaneSplitVertical,
-            KeyBindAction::PaneToggleMaximized,
-            KeyBindAction::PaneFocusLeft,
-            KeyBindAction::PaneFocusRight,
-            KeyBindAction::PaneFocusUp,
-            KeyBindAction::PaneFocusDown,
-        ],
-    });
-    groups.push(ShortcutGroup {
-        title: fl!("shortcut-group-window"),
-        actions: vec![
-            KeyBindAction::WindowNew,
-            KeyBindAction::WindowClose,
-            KeyBindAction::ToggleFullscreen,
-            KeyBindAction::Settings,
-        ],
-    });
-    groups.push(ShortcutGroup {
-        title: fl!("shortcut-group-zoom"),
-        actions: vec![
-            KeyBindAction::ZoomIn,
-            KeyBindAction::ZoomOut,
-            KeyBindAction::ZoomReset,
-        ],
-    });
-    let mut other_actions = vec![KeyBindAction::ClearScrollback];
-    #[cfg(feature = "password_manager")]
-    other_actions.push(KeyBindAction::PasswordManager);
-    groups.push(ShortcutGroup {
-        title: fl!("shortcut-group-other"),
-        actions: other_actions,
-    });
-    groups
-}
-
-pub fn binding_display(binding: &Binding) -> String {
-    binding
-        .to_key_bind()
-        .map(|key_bind| key_bind.to_string())
-        .unwrap_or_else(|| binding.key.clone())
-}
-
-pub fn binding_from_key(modifiers: Modifiers, key: Key) -> Option<Binding> {
-    if is_modifier_only_key(&key) {
-        return None;
-    }
-    let key = key_to_string(&key)?;
-    let mut binding_modifiers = Vec::new();
-    if modifiers.control() {
-        binding_modifiers.push(ModifierName::Ctrl);
-    }
-    if modifiers.shift() {
-        binding_modifiers.push(ModifierName::Shift);
-    }
-    if modifiers.alt() {
-        binding_modifiers.push(ModifierName::Alt);
-    }
-    if modifiers.logo() {
-        binding_modifiers.push(ModifierName::Super);
-    }
-    Some(Binding {
-        modifiers: binding_modifiers,
-        key,
-    })
-}
-
-fn insert_shortcuts(
-    shortcuts: &Shortcuts,
-    binds: &mut HashMap<KeyBind, Action>,
-    allow_disable: bool,
-) {
-    for (binding, action) in &shortcuts.0 {
-        let key_bind = match binding.to_key_bind() {
-            Some(key_bind) => key_bind,
+            Some(_) => self.capture(None, window, cx),
             None => {
-                log::warn!("invalid key binding: {:?}", binding);
+                self.capture(None, window, cx);
+                self.save_shortcuts(|all| keys::assign(all, binding, action), window, cx);
+            }
+        }
+        true
+    }
+
+    pub(crate) fn prepare_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shortcuts.capture = None;
+        self.shortcuts.taken = None;
+        if self.shortcuts.search.is_none() {
+            let search = cx.new(|cx| TextInput::new(text("type-to-search"), cx));
+            cx.subscribe_in(&search, window, |_, _, event: &TextInputEvent, _, cx| {
+                if *event == TextInputEvent::Changed {
+                    cx.notify();
+                }
+            })
+            .detach();
+            self.shortcuts.search = Some(search);
+        }
+    }
+
+    /// The question asked when the keys pressed already do something else.
+    fn taken_row(&self, action: KeyBindAction, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let (binding, existing) = self.shortcuts.taken.clone()?;
+        let question = fill(
+            "shortcut-replace-body",
+            &[
+                ("binding", binding.to_string()),
+                ("existing", action_name(existing).to_string()),
+                ("new_action", action_name(action).to_string()),
+            ],
+        );
+        let this = cx.weak_entity();
+        let replace = Button::new("replace-shortcut", text("replace"))
+            .kind(ButtonKind::Suggested)
+            .on_click(move |_, window, cx| {
+                let binding = binding.clone();
+                let _ = this.update(cx, |this, cx| {
+                    this.capture(None, window, cx);
+                    this.save_shortcuts(|all| keys::assign(all, binding, action), window, cx);
+                });
+            });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(question)
+                .child(replace),
+        )
+    }
+
+    fn shortcut_action(&self, action: KeyBindAction, cx: &mut Context<Self>) -> gpui::Div {
+        let id = action as u64;
+        let (bindings, changed) = keys::bindings_for(&self.config.shortcuts_custom, action);
+        let reset = changed.then(|| {
+            icon_button(("reset-shortcut", id), "edit-undo-symbolic", "\u{21ba}", cx).on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.capture(None, window, cx);
+                    this.save_shortcuts(|all| keys::reset(all, action), window, cx);
+                }),
+            )
+        });
+        let add = icon_button(("add-shortcut", id), "list-add-symbolic", "+", cx).on_click(
+            cx.listener(move |this, _, window, cx| this.capture(Some(action), window, cx)),
+        );
+        let mut rows = div().flex().flex_col().child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(div().min_w_0().child(action_name(action)))
+                .child(div().flex().flex_none().children(reset).child(add)),
+        );
+        if bindings.is_empty() {
+            rows = rows.child(div().pl(px(16.0)).child(caption(text("no-shortcuts"))));
+        }
+        for (at, binding) in bindings.into_iter().enumerate() {
+            let shown = binding.to_string();
+            let delete = icon_button(
+                ("remove-shortcut", id * 64 + at as u64),
+                "edit-delete-symbolic",
+                "\u{d7}",
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.capture(None, window, cx);
+                this.save_shortcuts(|all| keys::remove(all, &binding), window, cx);
+            }));
+            rows = rows.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .pl(px(16.0))
+                    .child(caption(shown))
+                    .child(delete),
+            );
+        }
+        if self.shortcuts.capture == Some(action) {
+            let cancel = Button::new("cancel-shortcut", text("cancel"))
+                .kind(ButtonKind::Text)
+                .on_click({
+                    let this = cx.weak_entity();
+                    move |_, window, cx| {
+                        let _ = this.update(cx, |this, cx| this.capture(None, window, cx));
+                    }
+                });
+            let asked = self
+                .taken_row(action, cx)
+                .unwrap_or_else(|| div().child(text("shortcut-capture-hint")));
+            rows = rows.child(div().pl(px(16.0)).child(asked).child(cancel));
+        }
+        rows
+    }
+
+    pub(crate) fn shortcut_rows(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let search = self.shortcuts.search.clone();
+        let wanted = search
+            .as_ref()
+            .map_or_else(String::new, |input| input.read(cx).text().to_lowercase());
+        let mut page = div().flex().flex_col().gap(px(8.0)).children(search);
+        for (title, actions) in keys::groups() {
+            let actions: Vec<_> = actions
+                .iter()
+                .copied()
+                .filter(|action| action_name(*action).to_lowercase().contains(&wanted))
+                .collect();
+            if actions.is_empty() {
                 continue;
             }
-        };
-        if allow_disable && *action == KeyBindAction::Disable {
-            binds.remove(&key_bind);
-            continue;
-        }
-        let Some(action) = action.to_action() else {
-            log::warn!("unsupported shortcut action: {:?}", action);
-            continue;
-        };
-        binds.insert(key_bind, action);
-    }
-}
-
-fn fallback_shortcuts() -> Shortcuts {
-    let mut shortcuts = BTreeMap::new();
-
-    macro_rules! bind {
-        ([$($modifier:ident),* $(,)?], $key:expr, $action:ident) => {{
-            shortcuts.insert(
-                Binding {
-                    modifiers: vec![$(ModifierName::$modifier),*],
-                    key: $key.to_string(),
-                },
-                KeyBindAction::$action,
-            );
-        }};
-    }
-
-    // Standard key bindings
-    bind!([Ctrl, Shift], "A", SelectAll);
-    bind!([Ctrl, Shift], "C", Copy);
-    bind!([Ctrl], "C", CopyOrSigint);
-    bind!([Ctrl, Shift], "F", Find);
-    bind!([Ctrl, Shift], "N", WindowNew);
-    bind!([Ctrl, Shift], "Q", WindowClose);
-    bind!([Ctrl, Shift], "T", TabNew);
-    bind!([Ctrl, Shift], "V", Paste);
-    bind!([Shift], "Insert", PastePrimary);
-    bind!([Ctrl, Shift], "W", TabClose);
-    bind!([Ctrl], ",", Settings);
-    bind!([], "F11", ToggleFullscreen);
-
-    // Ctrl+Alt+D splits horizontally, Ctrl+Alt+R splits vertically, Ctrl+Shift+X maximizes split
-    //TODO: Adjust bindings as desired by UX
-    bind!([Ctrl, Alt], "D", PaneSplitHorizontal);
-    bind!([Ctrl, Alt], "R", PaneSplitVertical);
-    bind!([Ctrl, Shift], "X", PaneToggleMaximized);
-    #[cfg(feature = "password_manager")]
-    bind!([Ctrl, Alt], "P", PasswordManager);
-
-    // Ctrl+Tab and Ctrl+Shift+Tab cycle through tabs
-    // Ctrl+Tab is not a special key for terminals and is free to use
-    bind!([Ctrl], "Tab", TabNext);
-    bind!([Ctrl, Shift], "Tab", TabPrev);
-
-    // Ctrl+Shift+PageUp/Down move tabs left and right
-    bind!([Ctrl, Shift], "PageUp", TabMoveLeft);
-    bind!([Ctrl, Shift], "PageDown", TabMoveRight);
-
-    // Ctrl+Shift+# activates tabs by index
-    bind!([Ctrl, Shift], "1", TabActivate0);
-    bind!([Ctrl, Shift], "2", TabActivate1);
-    bind!([Ctrl, Shift], "3", TabActivate2);
-    bind!([Ctrl, Shift], "4", TabActivate3);
-    bind!([Ctrl, Shift], "5", TabActivate4);
-    bind!([Ctrl, Shift], "6", TabActivate5);
-    bind!([Ctrl, Shift], "7", TabActivate6);
-    bind!([Ctrl, Shift], "8", TabActivate7);
-    bind!([Ctrl, Shift], "9", TabActivate8);
-
-    // Ctrl+0, Ctrl+-, and Ctrl+= are not special keys for terminals and are free to use
-    bind!([Ctrl], "0", ZoomReset);
-    bind!([Ctrl], "-", ZoomOut);
-    bind!([Ctrl], "=", ZoomIn);
-    bind!([Ctrl], "+", ZoomIn);
-
-    // Ctrl+Arrows and Ctrl+HJKL move between splits
-    bind!([Ctrl, Shift], "ArrowLeft", PaneFocusLeft);
-    bind!([Ctrl, Shift], "H", PaneFocusLeft);
-    bind!([Ctrl, Shift], "ArrowDown", PaneFocusDown);
-    bind!([Ctrl, Shift], "J", PaneFocusDown);
-    bind!([Ctrl, Shift], "ArrowUp", PaneFocusUp);
-    bind!([Ctrl, Shift], "K", PaneFocusUp);
-    bind!([Ctrl, Shift], "ArrowRight", PaneFocusRight);
-    bind!([Ctrl, Shift], "L", PaneFocusRight);
-
-    // CTRL+Alt+L clears the scrollback.
-    bind!([Ctrl, Alt], "L", ClearScrollback);
-
-    Shortcuts(shortcuts)
-}
-
-fn key_from_string(value: &str) -> Option<Key> {
-    match value {
-        "Backspace" => Some(Key::Named(Named::Backspace)),
-        "Enter" => Some(Key::Named(Named::Enter)),
-        "Escape" => Some(Key::Named(Named::Escape)),
-        "Insert" => Some(Key::Named(Named::Insert)),
-        "Delete" => Some(Key::Named(Named::Delete)),
-        "Tab" => Some(Key::Named(Named::Tab)),
-        "F1" => Some(Key::Named(Named::F1)),
-        "F2" => Some(Key::Named(Named::F2)),
-        "F3" => Some(Key::Named(Named::F3)),
-        "F4" => Some(Key::Named(Named::F4)),
-        "F5" => Some(Key::Named(Named::F5)),
-        "F6" => Some(Key::Named(Named::F6)),
-        "F7" => Some(Key::Named(Named::F7)),
-        "F8" => Some(Key::Named(Named::F8)),
-        "F9" => Some(Key::Named(Named::F9)),
-        "F10" => Some(Key::Named(Named::F10)),
-        "F11" => Some(Key::Named(Named::F11)),
-        "F12" => Some(Key::Named(Named::F12)),
-        "Home" => Some(Key::Named(Named::Home)),
-        "End" => Some(Key::Named(Named::End)),
-        "ArrowLeft" | "Left" => Some(Key::Named(Named::ArrowLeft)),
-        "ArrowRight" | "Right" => Some(Key::Named(Named::ArrowRight)),
-        "ArrowUp" | "Up" => Some(Key::Named(Named::ArrowUp)),
-        "ArrowDown" | "Down" => Some(Key::Named(Named::ArrowDown)),
-        "PageUp" => Some(Key::Named(Named::PageUp)),
-        "PageDown" => Some(Key::Named(Named::PageDown)),
-        "Space" | "space" => Some(Key::Character(" ".into())),
-        _ if !value.is_empty() => Some(Key::Character(value.into())),
-        _ => None,
-    }
-}
-
-fn key_to_string(key: &Key) -> Option<String> {
-    match key {
-        Key::Character(c) => {
-            if c == " " {
-                Some("Space".to_string())
-            } else if c.len() == 1 && c.chars().all(|ch| ch.is_ascii_alphabetic()) {
-                Some(c.to_uppercase())
-            } else {
-                Some(c.to_string())
+            page = page.child(divider(cx)).child(heading(text(title)));
+            for action in actions {
+                page = page.child(self.shortcut_action(action, cx));
             }
         }
-        Key::Named(named) => Some(format!("{named:?}")),
-        _ => None,
+        page
     }
-}
-
-fn is_modifier_only_key(key: &Key) -> bool {
-    matches!(
-        key,
-        Key::Named(
-            Named::Alt
-                | Named::AltGraph
-                | Named::CapsLock
-                | Named::Control
-                | Named::Fn
-                | Named::FnLock
-                | Named::NumLock
-                | Named::ScrollLock
-                | Named::Shift
-                | Named::Symbol
-                | Named::SymbolLock
-                | Named::Meta
-                | Named::Hyper
-                | Named::Super
-        )
-    )
 }
